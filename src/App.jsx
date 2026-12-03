@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   collection, onSnapshot, addDoc, doc, getDoc,
-  runTransaction, serverTimestamp,
+  writeBatch, serverTimestamp,
 } from "firebase/firestore";
 import { db } from "./firebase";
 import "./App.css";
@@ -60,17 +60,24 @@ const Depto = ({ d }) => (
   <span className="depto"><i style={{ background: COLOR[d] || "#888" }} />{d}</span>
 );
 
-const Specs = ({ e }) => (
-  <dl className="specs">
-    <dt>ID</dt><dd className="id">{e.idEquipo}</dd>
-    <dt>Procesador</dt><dd>{e.procesador}</dd>
-    <dt>RAM</dt><dd>{e.ram}</dd>
-    <dt>Disco</dt><dd>{e.almacenamiento}</dd>
-  </dl>
+const iniciales = (n) => n.trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase();
+
+const Equipo = ({ e }) => (
+  <div className="eq">
+    <div className="eq-top">
+      <strong>{e.marca} {e.modelo}</strong>
+      <span className="id">{e.idEquipo}</span>
+    </div>
+    <div className="chips">
+      <span className="chip"><em>Procesador</em>{e.procesador}</span>
+      <span className="chip"><em>RAM</em>{e.ram}</span>
+      <span className="chip"><em>Disco</em>{e.almacenamiento}</span>
+    </div>
+  </div>
 );
 
 /* ---------- Modal: ingresar equipo nuevo a stock ---------- */
-function NuevoEquipo({ existentes, onClose }) {
+function NuevoEquipo({ existentes, onClose, avisar }) {
   const [f, setF] = useState(Object.fromEntries(CAMPOS.map(([k]) => [k, ""])));
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -83,9 +90,11 @@ function NuevoEquipo({ existentes, onClose }) {
     setBusy(true);
     try {
       await addDoc(collection(db, "equipos"), { ...datos, estado: "stock", creado: serverTimestamp() });
+      avisar(`Equipo ${datos.idEquipo} agregado a stock.`);
       onClose();
-    } catch {
-      setErr("No se pudo guardar. Revisa tu conexión y las reglas de Firestore.");
+    } catch (x) {
+      console.error(x);
+      setErr(`No se pudo guardar (${x.code || "error"}). Revisa las reglas de Firestore.`);
       setBusy(false);
     }
   }
@@ -111,7 +120,7 @@ function NuevoEquipo({ existentes, onClose }) {
 }
 
 /* ---------- Modal: asignar equipo ---------- */
-function Asignar({ eq, onClose }) {
+function Asignar({ eq, onClose, avisar }) {
   const [f, setF] = useState({ nombre: "", depto: "", fecha: hoy(), entrega: "" });
   const [file, setFile] = useState(null);
   const [err, setErr] = useState("");
@@ -132,19 +141,18 @@ function Asignar({ eq, onClose }) {
     setBusy(true);
     try {
       const base64 = await toBase64(file);
-      await runTransaction(db, async (tx) => {
-        const ref = doc(db, "equipos", eq.id);
-        const snap = await tx.get(ref);
-        if (!snap.exists() || snap.data().estado !== "stock") throw new Error("ocupado");
-        tx.update(ref, {
-          estado: "entregado", asignadoA: f.nombre.trim(), departamento: f.depto,
-          fechaAsignacion: f.fecha, entregadoPor: f.entrega.trim(), comodatoNombre: file.name,
-        });
-        tx.set(doc(db, "comodatos", eq.id), { nombre: file.name, base64 });
+      const lote = writeBatch(db);
+      lote.update(doc(db, "equipos", eq.id), {
+        estado: "entregado", asignadoA: f.nombre.trim(), departamento: f.depto,
+        fechaAsignacion: f.fecha, entregadoPor: f.entrega.trim(), comodatoNombre: file.name,
       });
+      lote.set(doc(db, "comodatos", eq.id), { nombre: file.name, base64 });
+      await lote.commit();
+      avisar(`Equipo ${eq.idEquipo} asignado a ${f.nombre.trim()}.`);
       onClose();
     } catch (x) {
-      setErr(x.message === "ocupado" ? "Este equipo ya no está en stock." : "No se pudo asignar. Intenta de nuevo.");
+      console.error(x);
+      setErr(`No se pudo asignar (${x.code || "error"}). Revisa las reglas de Firestore.`);
       setBusy(false);
     }
   }
@@ -251,10 +259,12 @@ function Entregados({ lista, onComodato }) {
           <tbody>
             {vista.map((e) => (
               <tr key={e.id}>
-                <td data-label="Nombre" className="nombre">{e.asignadoA}</td>
+                <td data-label="Nombre" className="persona">
+                  <div className="who"><span className="avatar">{iniciales(e.asignadoA)}</span><span className="nombre">{e.asignadoA}</span></div>
+                </td>
                 <td data-label="Departamento"><Depto d={e.departamento} /></td>
-                <td data-label="Equipo"><strong>{e.marca} {e.modelo}</strong><Specs e={e} /></td>
-                <td data-label="Entregado el">{fmtFecha(e.fechaAsignacion)}</td>
+                <td data-label="Equipo" className="equipo"><Equipo e={e} /></td>
+                <td data-label="Entregado el" className="fecha">{fmtFecha(e.fechaAsignacion)}</td>
                 <td data-label="Lo entregó">{e.entregadoPor}</td>
                 <td><button className="ghost" onClick={() => onComodato(e)}>Ver comodato</button></td>
               </tr>
@@ -305,6 +315,13 @@ export default function App() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState("entregados");
   const [modal, setModal] = useState(null);
+  const [toast, setToast] = useState(null);
+  const avisar = (msg) => setToast({ msg, k: Date.now() });
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   useEffect(
     () =>
@@ -331,8 +348,8 @@ export default function App() {
   return (
     <main>
       <header className="top">
-        <h1>Parque de cómputo</h1>
-        <p>Quién tiene cada equipo, y qué falta por entregar.</p>
+        <h1>Inventario de equipo de cómputo</h1>
+        {/* <p></p> */}
       </header>
 
       <nav className="tabs" role="tablist">
@@ -347,9 +364,15 @@ export default function App() {
         ? <Entregados lista={entregados} onComodato={(eq) => setModal({ t: "comodato", eq })} />
         : <Stock lista={stock} onNuevo={() => setModal({ t: "nuevo" })} onAsignar={(eq) => setModal({ t: "asignar", eq })} />}
 
-      {modal?.t === "nuevo" && <NuevoEquipo existentes={equipos} onClose={cerrar} />}
-      {modal?.t === "asignar" && <Asignar eq={modal.eq} onClose={cerrar} />}
+      {modal?.t === "nuevo" && <NuevoEquipo existentes={equipos} onClose={cerrar} avisar={avisar} />}
+      {modal?.t === "asignar" && <Asignar eq={modal.eq} onClose={cerrar} avisar={avisar} />}
       {modal?.t === "comodato" && <Comodato eq={modal.eq} onClose={cerrar} />}
+      {toast && (
+        <div key={toast.k} className="toast" role="status">
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 10.5l4 4 8-9" /></svg>
+          {toast.msg}
+        </div>
+      )}
     </main>
   );
 }
