@@ -1,7 +1,7 @@
 import { initializeApp } from "firebase/app";
 import { getFirestore } from "firebase/firestore";
 
-// Pega aquí el objeto firebaseConfig que te da la consola de Firebase (paso 2 de la guía)
+// Pega aquí el objeto firebaseConfig que te da la consola de Firebase 
 const firebaseConfig = {
   apiKey: "AIzaSyB1PksTLo9Fkn0RFrkgqRfQQcSebvOyLkw",
   authDomain: "inventario-demo-858d7.firebaseapp.com",

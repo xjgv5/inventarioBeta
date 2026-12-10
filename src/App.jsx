@@ -6,6 +6,7 @@ import {
 import { db } from "./firebase";
 import "./App.css";
 
+
 /* ---------- Constantes y utilidades ---------- */
 const DEPTOS = ["Blikon", "Nter", "Observatorio", "Pi:Pi", "Finanzas"];
 const COLOR = {
@@ -347,10 +348,15 @@ export default function App() {
 
   return (
     <main>
+
+
       <header className="top">
         <h1>Inventario de equipo de cómputo</h1>
+        <login />
         {/* <p></p> */}
       </header>
+
+
 
       <nav className="tabs" role="tablist">
         {[["entregados", "Entregados", entregados.length], ["stock", "En stock", stock.length]].map(([k, label, n]) => (
@@ -373,6 +379,7 @@ export default function App() {
           {toast.msg}
         </div>
       )}
+
     </main>
   );
 }
